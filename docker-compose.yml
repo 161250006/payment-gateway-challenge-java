@@ -1,15 +1,36 @@
-version: "3.8"
-
 services:
-  bank_simulator:
-    container_name: bank_simulator
+  bank-simulator:
     image: bbyars/mountebank:2.8.1
-    ports:
-      - "2525:2525"
-      - "8080:8080"
     command: --configfile /imposters/bank_simulator.ejs --allowInjection
+    ports:
+      - "127.0.0.1:8080:8080"
     volumes:
-      - type: bind
-        source: ./imposters
-        target: /imposters
-      
+      - ./imposters:/imposters:ro
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - >-
+          require('http').get('http://127.0.0.1:2525/imposters/8080',
+          r => process.exit(r.statusCode === 200 ? 0 : 1))
+      interval: 2s
+      timeout: 2s
+      retries: 15
+
+  gateway:
+    build: .
+    stop_grace_period: 15s
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8090/actuator/health/readiness"]
+      interval: 5s
+      timeout: 2s
+      retries: 5
+      start_period: 10s
+    environment:
+      BANK_BASE_URL: http://bank-simulator:8080
+    depends_on:
+      bank-simulator:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8090:8090"

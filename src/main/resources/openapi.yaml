@@ -1,0 +1,194 @@
+openapi: 3.0.3
+info:
+  title: Payment Gateway
+  version: '1.0'
+  description: Use synthetic cards only. A bank decline creates a payment. A rejection does not.
+servers:
+  - url: /
+paths:
+  /payments:
+    post:
+      tags: [Payments]
+      operationId: createPayment
+      summary: Process a card payment
+      description: Each submission is independent. Reconcile uncertain outcomes before retrying.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PaymentRequest'
+      responses:
+        '201':
+          description: Authorized or declined payment recorded
+          headers:
+            Location:
+              description: Relative path to retrieve the payment
+              required: true
+              schema: { type: string, format: uri-reference }
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Payment' }
+        '400':
+          description: Rejected before contacting the bank
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '415':
+          description: Expected an application/json request
+          headers:
+            Accept:
+              description: Supported request media type
+              schema: { type: string, example: application/json }
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '502':
+          description: Invalid bank response
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '503':
+          description: Bank unavailable
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '504':
+          description: Bank timeout. The outcome may be unknown.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+  /payments/{id}:
+    get:
+      tags: [Payments]
+      operationId: getPayment
+      summary: Retrieve a recorded payment without contacting the bank
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Payment ID in canonical UUID form
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Payment found
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Payment' }
+        '400':
+          description: Invalid payment ID
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '404':
+          description: Payment not found
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+components:
+  headers:
+    RequestId:
+      description: Gateway-generated ID for tracing one request
+      required: true
+      schema: { type: string, format: uuid }
+    NoStore:
+      description: Prevent caching of payment data
+      required: true
+      schema: { type: string, enum: [no-store] }
+  schemas:
+    PaymentRequest:
+      type: object
+      additionalProperties: false
+      required: [amount, cardNumber, currency, cvv, expiryMonth, expiryYear]
+      properties:
+        cardNumber:
+          type: string
+          pattern: '^[0-9]{14,19}$'
+          example: '2222405343240007'
+          writeOnly: true
+        expiryMonth: { $ref: '#/components/schemas/ExpiryMonth' }
+        expiryYear: { $ref: '#/components/schemas/ExpiryYear' }
+        currency: { $ref: '#/components/schemas/Currency' }
+        amount: { $ref: '#/components/schemas/Amount' }
+        cvv:
+          type: string
+          pattern: '^[0-9]{3,4}$'
+          example: '012'
+          writeOnly: true
+    Payment:
+      type: object
+      additionalProperties: false
+      required: [amount, cardNumberLastFour, currency, expiryMonth, expiryYear, id, status]
+      properties:
+        id: { type: string, format: uuid }
+        status: { type: string, enum: [Authorized, Declined] }
+        cardNumberLastFour:
+          type: string
+          pattern: '^[0-9]{4}$'
+          example: '0007'
+        expiryMonth: { $ref: '#/components/schemas/ExpiryMonth' }
+        expiryYear: { $ref: '#/components/schemas/ExpiryYear' }
+        currency: { $ref: '#/components/schemas/Currency' }
+        amount: { $ref: '#/components/schemas/Amount' }
+    ExpiryMonth:
+      type: integer
+      format: int32
+      minimum: 1
+      maximum: 12
+      example: 4
+    ExpiryYear:
+      type: integer
+      format: int32
+      minimum: 1000
+      maximum: 9999
+      description: The combined expiry must be after the current month in UTC on submission.
+      example: 2099
+    Currency:
+      type: string
+      enum: [USD, GBP, EUR]
+      example: GBP
+    Amount:
+      type: integer
+      format: int64
+      description: Amount in minor units
+      minimum: 1
+      example: 1050
+    ErrorResponse:
+      type: object
+      additionalProperties: false
+      required: [message, status]
+      properties:
+        status:
+          type: string
+          enum: [Rejected, InvalidId, NotFound, BankError, BankUnavailable, BankTimeout]
+        message:
+          type: string
+        errors:
+          type: object
+          description: Validation messages keyed by field or combined expiry date
+          additionalProperties: { type: string }

@@ -1,20 +1,12 @@
 package com.checkout.payment.gateway.model;
 
-public class ErrorResponse {
-  private final String message;
+import com.fasterxml.jackson.annotation.JsonInclude;
+import java.util.Map;
 
-  public ErrorResponse(String message) {
-    this.message = message;
-  }
+@JsonInclude(JsonInclude.Include.NON_EMPTY)
+public record ErrorResponse(String status, String message, Map<String, String> errors) {
 
-  public String getMessage() {
-    return message;
-  }
-
-  @Override
-  public String toString() {
-    return "ErrorResponse{" +
-        "message='" + message + '\'' +
-        '}';
+  public ErrorResponse(String status, String message) {
+    this(status, message, Map.of());
   }
 }

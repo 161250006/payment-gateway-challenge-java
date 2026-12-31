@@ -15,13 +15,77 @@ repositories {
     mavenCentral()
 }
 
+configurations {
+    openApiGenerator {
+        canBeConsumed = false
+    }
+}
+
 dependencies {
+    openApiGenerator('org.openapitools:openapi-generator-cli:7.14.0') { transitive = false }
+
+    // Spring's nullability annotations reference JSR-305 during compilation.
+    compileOnly 'com.google.code.findbugs:jsr305:3.0.2'
     implementation 'org.springframework.boot:spring-boot-starter-web'
+    implementation 'org.springframework.boot:spring-boot-starter-validation'
+    implementation 'org.springframework.boot:spring-boot-starter-actuator'
+    runtimeOnly 'io.micrometer:micrometer-registry-prometheus'
     implementation 'org.springdoc:springdoc-openapi-starter-webmvc-ui:2.2.0'
 
     testImplementation 'org.springframework.boot:spring-boot-starter-test'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+def contract = file('src/main/resources/openapi.yaml')
+def generatedApi = layout.buildDirectory.dir('generated/openapi')
+
+def generateApi = tasks.register('openApiGenerate', JavaExec) {
+    group = 'build'
+    description = 'Generate the Spring MVC interface from the merchant contract.'
+    classpath = configurations.openApiGenerator
+    mainClass = 'org.openapitools.codegen.OpenAPIGenerator'
+    inputs.file(contract)
+    outputs.dir(generatedApi)
+    doFirst { delete generatedApi }
+    args 'generate', '-g', 'spring', '-i', contract, '-o', generatedApi.get().asFile,
+            '--api-package', 'com.checkout.payment.gateway.api',
+            '--model-package', 'com.checkout.payment.gateway.model',
+            '--global-property', 'apis,apiTests=false,apiDocs=false',
+            // Validate the original path text before Java can normalize a shortened UUID.
+            '--type-mappings', 'UUID=String',
+            '--additional-properties', [
+                    'interfaceOnly=true', 'skipDefaultInterface=true', 'useSpringBoot3=true',
+                    'useTags=true', 'hideGenerationTimestamp=true', 'openApiNullable=false',
+                    'annotationLibrary=none', 'documentationProvider=none'
+            ].join(',')
+    inputs.property('generatorArguments', args)
+}
+
+sourceSets.main.java.srcDir(generatedApi.map { it.dir('src/main/java') })
+tasks.named('compileJava') {
+    dependsOn generateApi
 }
 
 tasks.named('test') {
     useJUnitPlatform()
+}
+
+tasks.register('unitTest', Test) {
+    group = 'verification'
+    description = 'Run tests without the Spring application context.'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform { excludeTags 'integration' }
+}
+
+tasks.register('integrationTest', Test) {
+    group = 'verification'
+    description = 'Run Spring MVC integration tests with a simulated bank transport.'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform { includeTags 'integration' }
+}
+
+tasks.named('bootJar') {
+    archiveFileName = 'payment-gateway.jar'
 }
